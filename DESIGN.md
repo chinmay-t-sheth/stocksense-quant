@@ -134,3 +134,44 @@ Before running a second instance:
 - A product search can include companies that only finance or supply the product.
 - The number check cannot catch a correct figure attached to the wrong company.
 - Questions needing several different lookups at once are answered as one.
+
+
+## 10. Backtesting engine
+
+### Problem and scope
+Researchers want to test a trading rule on past prices without risking money.
+
+| In scope (v1) | Out of scope (v1) |
+|---|---|
+| Daily bars for the stored NSE companies | Intraday, F&O, shorting, leverage |
+| Long-only delivery trades, whole shares | Live or paper trading |
+| Strategies written by the developer as Python classes | Uploaded user code (remote code execution risk) |
+| Costs, slippage, performance report, benchmark | Tax in the engine (optional report layer later) |
+
+### Rules the engine enforces (not the strategy)
+1. A strategy sees only data up to and including day t's close.
+2. Orders decided on day t fill at day t+1's open, plus slippage.
+3. An order that the cash cannot cover is rejected and recorded.
+4. Fills are limited to a configured share of the day's volume.
+5. Costs are always on. A zero-cost run must be asked for explicitly and is labelled.
+6. The engine is deterministic and does no network or database access.
+
+### Costs (NSE delivery, rates in config with an "as of" date)
+STT 0.1% buy and sell; stamp duty 0.015% buy; NSE transaction charge 0.00307%; SEBI ₹10 per crore; GST 18% on brokerage, SEBI and transaction charges; brokerage and DP charge set per broker; slippage 5 bps (assumption).
+
+### Metrics
+Total return, CAGR, maximum drawdown, Sharpe ratio (risk-free rate configurable), win rate, trade count, turnover, and a benchmark (buy-and-hold of the same universe). Reports with fewer than 30 trades carry a warning that the result is statistically weak.
+
+### Decisions
+| Decision | Rejected | Cost | Revisit when |
+|---|---|---|---|
+| Own engine, event-loop style | vectorbt, backtrader | More code to test | Parameter sweeps become slow |
+| Developer-written strategies | Uploaded code | Researchers cannot self-serve | A sandbox exists |
+| Daily bars only | Intraday | Cannot test the intraday ranker | A licensed intraday source |
+| Adjusted prices | Raw prices | Share counts and costs approximate | Raw prices plus corporate-action data |
+
+### Known limitations
+- Survivorship bias: the 50 companies exist today; failed companies are missing.
+- Yahoo data is unofficial and can contain errors; checks reduce but do not remove this.
+- Overfitting: tuning on the same data you report on gives misleading results. Out-of-sample testing is built in later.
+- A backtest is not evidence of future results.
