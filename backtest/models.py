@@ -68,3 +68,32 @@ class ClosedTrade:
     @property
     def holding_days(self) -> int:
         return (self.exit_date - self.entry_date).days
+
+@dataclass(frozen=True)
+class Bar:
+    """One trading day of prices for one stock."""
+
+    symbol: str
+    date: date
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+
+    def __post_init__(self) -> None:
+        if min(self.open, self.high, self.low, self.close) <= 0:
+            raise ValueError(f"{self.symbol} {self.date}: prices must be positive")
+        if self.high < self.low:
+            raise ValueError(f"{self.symbol} {self.date}: high is below low")
+        if self.volume < 0:
+            raise ValueError(f"{self.symbol} {self.date}: volume cannot be negative")
+
+
+@dataclass(frozen=True)
+class Rejection:
+    """An order the broker refused, with the reason. Always recorded."""
+
+    order: Order
+    reason: str
+    on: date
