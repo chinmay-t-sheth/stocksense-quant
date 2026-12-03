@@ -5,7 +5,7 @@ import pytest
 from backtest.broker import Broker
 from backtest.costs import CostModel
 from backtest.data import PriceData
-from backtest.engine import BacktestEngine
+from backtest.engine import BacktestEngine, seeded_priority
 from backtest.models import Bar, Order, Side
 from backtest.strategy import Strategy
 
@@ -167,3 +167,38 @@ def test_two_runs_give_identical_results():
     script = {0: [(Side.BUY, "TCS", 10)], 2: [(Side.SELL, "TCS", 10)]}
     engine = BacktestEngine(TCS_PRICES, Scripted(script), free_broker(), 10_000)
     assert engine.run().equity_curve == engine.run().equity_curve
+
+def test_cash_curve_is_recorded_each_day():
+    script = {0: [(Side.BUY, "TCS", 10)], 2: [(Side.SELL, "TCS", 10)]}
+    result = BacktestEngine(TCS_PRICES, Scripted(script), free_broker(), 10_000).run()
+    assert [c for _, c in result.cash_curve] == [10_000, 8_900, 8_900, 10_200, 10_200]
+
+def test_default_order_funds_the_alphabetically_first_stock_when_cash_is_short():
+    data = PriceData(flat("AAA", range(3)) + flat("BBB", range(3)))
+    script = {0: [(Side.BUY, "BBB", 10), (Side.BUY, "AAA", 10)]}   # 1,000 each; cash for one
+    result = BacktestEngine(data, Scripted(script), free_broker(), 1_000).run()
+    assert [f.symbol for f in result.fills] == ["AAA"]
+    assert [r.order.symbol for r in result.rejections] == ["BBB"]
+
+
+def test_a_custom_priority_changes_who_gets_the_cash():
+    data = PriceData(flat("AAA", range(3)) + flat("BBB", range(3)))
+    script = {0: [(Side.BUY, "AAA", 10), (Side.BUY, "BBB", 10)]}
+    result = BacktestEngine(
+        data, Scripted(script), free_broker(), 1_000,
+        order_priority=lambda o: -ord(o.symbol[0]),
+    ).run()
+    assert [f.symbol for f in result.fills] == ["BBB"]
+    assert [r.order.symbol for r in result.rejections] == ["AAA"]
+
+
+def test_seeded_priority_is_repeatable():
+    data = PriceData(flat("AAA", range(3)) + flat("BBB", range(3)) + flat("CCC", range(3)))
+    script = {0: [(Side.BUY, s, 10) for s in ("AAA", "BBB", "CCC")]}
+    runs = [
+        BacktestEngine(data, Scripted(script), free_broker(), 1_000,
+                       order_priority=seeded_priority(7)).run()
+        for _ in range(2)
+    ]
+    assert [f.symbol for f in runs[0].fills] == [f.symbol for f in runs[1].fills]
+    assert len(runs[0].fills) == 1

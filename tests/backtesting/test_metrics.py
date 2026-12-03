@@ -11,6 +11,7 @@ from backtest.metrics import (
 )
 from backtest.models import Bar, ClosedTrade, Fill, Order, Rejection, Side
 from backtest.portfolio import Position
+from dataclasses import replace
 
 START = date(2025, 1, 1)
 
@@ -192,3 +193,25 @@ def test_format_report_mentions_key_figures():
     text = format_report(build_report(make_result(curve_of([1000, 1100, 990]))))
     for label in ("Total return", "Max drawdown", "Sharpe", "Win rate", "Benchmark"):
         assert label in text
+
+def test_average_exposure_hand_checked():
+    # equity flat at 1,000; cash 1000, 500, 500, 0 -> exposure 0, .5, .5, 1 -> mean .5
+    result = replace(
+        make_result(curve_of([1000, 1000, 1000, 1000])),
+        cash_curve=curve_of([1000, 500, 500, 0]),
+    )
+    assert build_report(result).average_exposure == pytest.approx(0.5)
+
+
+def test_low_exposure_warns_when_a_benchmark_is_given():
+    result = replace(
+        make_result(curve_of([1000, 1000, 1000, 1000])),
+        cash_curve=curve_of([1000, 500, 500, 0]),
+    )
+    benchmark = curve_of([1000, 1010, 1020, 1030])
+    assert any("held cash" in w for w in build_report(result, benchmark).warnings)
+    assert not any("held cash" in w for w in build_report(result).warnings)
+
+
+def test_exposure_is_none_without_a_cash_curve():
+    assert build_report(make_result(curve_of([1000, 1100]))).average_exposure is None

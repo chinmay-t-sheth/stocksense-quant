@@ -6,7 +6,7 @@ for tomorrow's orders. Deterministic: same inputs give the same result.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 
 from backtest.broker import Broker
@@ -14,7 +14,21 @@ from backtest.data import PriceData
 from backtest.models import ClosedTrade, Fill, Order, Rejection, Side
 from backtest.portfolio import Portfolio, Position
 from backtest.strategy import PortfolioSnapshot, Strategy
+import hashlib
+from collections.abc import Callable
 
+def symbol_priority(order: Order) -> object:
+    """Default: orders of the same kind run in alphabetical order."""
+    return order.symbol
+
+
+def seeded_priority(seed: int) -> Callable[[Order], object]:
+    """A repeatable pseudo-random order, different on each day. Used to test
+    how much a result depends on which stock is funded first."""
+    def key(order: Order) -> object:
+        text = f"{seed}|{order.placed_on}|{order.symbol}"
+        return hashlib.md5(text.encode()).hexdigest()
+    return key
 
 @dataclass
 class BacktestResult:
@@ -29,6 +43,7 @@ class BacktestResult:
     open_positions: dict[str, Position]      # still held at the end
     final_cash: float
     dropped_orders: list[Order]              # placed on the last day, never run
+    cash_curve: list[tuple[date, float]] = field(default_factory=list)  # cash at each close
 
     @property
     def final_equity(self) -> float:
@@ -42,11 +57,14 @@ class BacktestEngine:
         strategy: Strategy,
         broker: Broker | None = None,
         initial_cash: float = 1_000_000.0,
+        order_priority: Callable[[Order], object] = symbol_priority,
+
     ) -> None:
         self.data = data
         self.strategy = strategy
         self.broker = broker if broker is not None else Broker()
         self.initial_cash = initial_cash
+        self.order_priority = order_priority
 
     def run(self, start: date | None = None, end: date | None = None) -> BacktestResult:
         """Run over trading days in [start, end]. History before `start` is
@@ -64,10 +82,13 @@ class BacktestEngine:
         fills: list[Fill] = []
         rejections: list[Rejection] = []
         equity_curve: list[tuple[date, float]] = []
+        cash_curve: list[tuple[date, float]] = []
 
         for day in days:
             # 1. Execute yesterday's orders: sells first, then buys.
-            for order in sorted(pending, key=lambda o: (o.side is Side.BUY, o.symbol)):
+            for order in sorted(
+                pending, key=lambda o: (o.side is Side.BUY, self.order_priority(o))
+            ):
                 bar = self.data.bar_on(order.symbol, day)
                 if bar is None:
                     rejections.append(Rejection(order, "no bar on fill day", day))
@@ -92,6 +113,7 @@ class BacktestEngine:
 
             # 3. Record.
             equity_curve.append((day, equity))
+            cash_curve.append((day, portfolio.cash))
 
             # 4. Ask the strategy for tomorrow's orders.
             snapshot = PortfolioSnapshot(
@@ -124,4 +146,5 @@ class BacktestEngine:
             open_positions={s: replace(p) for s, p in portfolio.positions.items()},
             final_cash=portfolio.cash,
             dropped_orders=pending,
+            cash_curve=cash_curve,
         )

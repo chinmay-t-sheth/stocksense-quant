@@ -111,6 +111,7 @@ class PerformanceReport:
     rejected_orders: int
     benchmark_total_return: float | None
     excess_return: float | None
+    average_exposure: float | None
     warnings: list[str] = field(default_factory=list)
 
 
@@ -140,7 +141,13 @@ def build_report(
     benchmark_ret = (
         total_return([v for _, v in benchmark_curve]) if benchmark_curve else None
     )
-
+    exposure = None
+    if result.cash_curve:
+        shares_in_stocks = [
+            1 - cash / equity if equity > 0 else 0.0
+            for (_, cash), (_, equity) in zip(result.cash_curve, curve)
+        ]
+        exposure = sum(shares_in_stocks) / len(shares_in_stocks)
     warnings: list[str] = []
     if trade_count < MIN_TRADES_FOR_CONFIDENCE:
         warnings.append(
@@ -166,6 +173,12 @@ def build_report(
             f"{len(result.open_positions)} position(s) still open; their "
             "unrealised result is in total return but not in win rate."
         )
+    if exposure is not None and benchmark_curve and exposure < 0.8:
+        warnings.append(
+            f"Average exposure was {exposure * 100:.0f}%: the strategy held cash much "
+            "of the time while the benchmark is fully invested, so the comparison "
+            "is not like-for-like."
+        )    
 
     return PerformanceReport(
         strategy_name=result.strategy_name,
@@ -191,6 +204,7 @@ def build_report(
         rejected_orders=len(result.rejections),
         benchmark_total_return=benchmark_ret,
         excess_return=None if benchmark_ret is None else ret - benchmark_ret,
+        average_exposure=exposure,
         warnings=warnings,
     )
 
@@ -217,6 +231,7 @@ def format_report(r: PerformanceReport) -> str:
         f"Win rate        : {_pct(r.win_rate)}",
         f"Costs paid      : {r.total_costs:,.2f}",
         f"Turnover        : {r.turnover:.2f}x average equity",
+        f"Avg exposure    : {_pct(r.average_exposure)} of equity held in stocks",
         f"Rejected orders : {r.rejected_orders}",
         f"Benchmark return: {_pct(r.benchmark_total_return)} (equal-weight buy-and-hold, no costs)",
         f"Excess return   : {_pct(r.excess_return)}",
