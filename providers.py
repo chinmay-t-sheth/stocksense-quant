@@ -7,6 +7,7 @@ import re
 import httpx
 import yfinance as yf
 from bs4 import BeautifulSoup
+from datetime import date
 
 logger = logging.getLogger("stocksense.providers")
 
@@ -128,3 +129,42 @@ def fetch_screener(symbol: str, client: httpx.Client, yahoo_pe: float | None) ->
     basis, page = min(pages, key=lambda item: (item[1]["roce"] is None,
                                                _disagreement(item[1], yahoo_pe)))
     return {"roce": page["roce"], "dividend_yield": page["dividend_yield"], "ratios_basis": basis}
+
+
+def normalize_history(symbol: str, frame) -> list[dict]:
+    """Turn a yfinance history table into plain rows.
+
+    Prices are split-adjusted by Yahoo; 'adj_close' also adjusts for dividends.
+    Unreadable numbers become None so the quality checks can reject the row.
+    """
+    if frame is None or frame.empty:
+        raise ProviderError(f"Yahoo returned no price history for {symbol}")
+    if "Adj Close" not in frame.columns:
+        raise ProviderError(f"Yahoo history for {symbol} has no 'Adj Close' column")
+    rows = []
+    for stamp, record in frame.iterrows():
+        rows.append({
+            "date": stamp.date(),
+            "open": to_number(record["Open"]),
+            "high": to_number(record["High"]),
+            "low": to_number(record["Low"]),
+            "close": to_number(record["Close"]),
+            "adj_close": to_number(record["Adj Close"]),
+            "volume": to_number(record["Volume"]),
+        })
+    return rows
+
+
+def fetch_yahoo_history(symbol: str, start: date, end: date | None = None) -> list[dict]:
+    """Daily history for one NSE stock. `end` is exclusive (Yahoo's rule)."""
+    try:
+        frame = yf.Ticker(f"{symbol}.NS").history(
+            start=start.isoformat(),
+            end=end.isoformat() if end else None,
+            interval="1d",
+            auto_adjust=False,
+            actions=False,
+        )
+    except Exception as exc:
+        raise ProviderError(f"Yahoo history request failed for {symbol}: {exc}") from exc
+    return normalize_history(symbol, frame)
