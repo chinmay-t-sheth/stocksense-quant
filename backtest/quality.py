@@ -54,6 +54,9 @@ def _row_problem(row: dict) -> tuple[str, str] | None:
         and math.isfinite(volume) and volume >= 0
     ):
         return "invalid_volume", "volume is missing, not finite or negative"
+
+    if volume == 0:
+        return "zero_volume", "no volume; likely a holiday placeholder row"
     if row["high"] < row["low"]:
         return "high_below_low", f"high {row['high']} is below low {row['low']}"
     return None
@@ -94,8 +97,6 @@ def check_rows(symbol: str, rows: list[dict]) -> QualityResult:
                     f"{field} {value:.2f} is outside low-high {low:.2f}-{high:.2f}",
                     "warning",
                 ))
-        if row["volume"] == 0:
-            issues.append(Issue(symbol, row["date"], "zero_volume", "no volume", "warning"))
         if previous is not None:
             move = row["close"] / previous["close"] - 1
             if abs(move) > MAX_DAILY_MOVE:

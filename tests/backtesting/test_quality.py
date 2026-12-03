@@ -93,11 +93,13 @@ def test_long_gap_is_a_warning():
     assert result.issues[0].day == START + timedelta(days=47)
 
 
-def test_zero_volume_is_a_warning():
+def test_zero_volume_row_is_dropped_as_a_probable_holiday_placeholder():
     data = rows()
     data[10] = row(10, volume=0)
     result = check_rows("TCS", data)
-    assert codes(result) == ["zero_volume"] and len(result.rows) == 70
+    assert codes(result) == ["zero_volume"]
+    assert result.issues[0].severity == "error"
+    assert len(result.rows) == 69
 
 
 def test_too_few_rows_is_unusable():
