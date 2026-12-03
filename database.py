@@ -101,6 +101,31 @@ class JobRun(Base):
               postgresql_where=text("status = 'running'")),
     )
 
+class PriceBar(Base):
+    """One trading day for one company. Open, high, low and close are
+    split-adjusted by Yahoo; adj_close also adjusts for dividends."""
+
+    __tablename__ = "price_bars"
+    symbol = Column(String(20), primary_key=True)
+    day = Column(Date, primary_key=True)
+    open = Column(Float, nullable=False)
+    high = Column(Float, nullable=False)
+    low = Column(Float, nullable=False)
+    close = Column(Float, nullable=False)
+    adj_close = Column(Float, nullable=False)
+    volume = Column(Float, nullable=False)
+
+
+class PriceSeries(Base):
+    """Status of one company's stored history. Only usable series are stored."""
+
+    __tablename__ = "price_series"
+    symbol = Column(String(20), primary_key=True)
+    first_day = Column(Date, nullable=False)
+    last_day = Column(Date, nullable=False)
+    row_count = Column(Integer, nullable=False)
+    issue_counts = Column(Text, nullable=False)  # JSON, e.g. {"large_move": 1}
+    fetched_at = Column(DateTime, nullable=False)
 
 class ChatLog(Base):
     __tablename__ = "chat_log"
