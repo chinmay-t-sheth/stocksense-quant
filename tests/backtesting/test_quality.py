@@ -93,13 +93,22 @@ def test_long_gap_is_a_warning():
     assert result.issues[0].day == START + timedelta(days=47)
 
 
-def test_zero_volume_row_is_dropped_as_a_probable_holiday_placeholder():
+def test_flat_zero_volume_row_is_dropped_as_a_placeholder():
     data = rows()
-    data[10] = row(10, volume=0)
+    data[10] = row(10, open=100.0, high=100.0, low=100.0, volume=0)  # close is 100
     result = check_rows("TCS", data)
-    assert codes(result) == ["zero_volume"]
+    assert codes(result) == ["placeholder_row"]
     assert result.issues[0].severity == "error"
     assert len(result.rows) == 69
+
+
+def test_zero_volume_with_a_moving_price_is_kept_with_a_warning():
+    data = rows()
+    data[10] = row(10, volume=0)       # the helper row has a real high-low range
+    result = check_rows("TCS", data)
+    assert codes(result) == ["zero_volume"]
+    assert result.issues[0].severity == "warning"
+    assert len(result.rows) == 70
 
 
 def test_too_few_rows_is_unusable():

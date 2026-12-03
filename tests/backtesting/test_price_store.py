@@ -84,9 +84,9 @@ def test_failed_insert_keeps_the_previous_history(db):
 
 def test_issue_counts_are_stored(db):
     rows = [row(i) for i in range(70)]
-    rows[10] = row(10, volume=0)
+    rows[10] = row(10, open=100.0, high=100.0, low=100.0, volume=0)
     save_history(db, check_rows("TCS", rows))
-    assert json.loads(db.get(PriceSeries, "TCS").issue_counts) == {"zero_volume": 1}
+    assert json.loads(db.get(PriceSeries, "TCS").issue_counts) == {"placeholder_row": 1}
     assert bar_count(db, "TCS") == 69
 
 
