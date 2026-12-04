@@ -87,6 +87,16 @@ python3 manage.py refresh
 python3 manage.py rank
 ```
 
+```bash
+python3 manage.py history
+```
+
+```bash
+python3 manage.py backtest --start 2020-01-01
+```
+
+Backtest runs are saved to the database by default (pass `--no-save` to skip saving). Options include `--strategy`, `--fast`, `--slow`, `--position-pct`, `--cash`, `--start`, `--end`, `--symbols`, `--slippage-bps`, `--max-volume-pct`, `--risk-free`, and `--zero-costs`.
+
 ## API
 
 | Method and path | Purpose |
@@ -98,7 +108,10 @@ python3 manage.py rank
 | `GET /api/companies/{symbol}/history?period=3mo` | `1mo`, `3mo`, `6mo`, `1y` |
 | `GET /api/rankings?limit=250` | Latest published ranking |
 | `POST /api/chat` | Question; replies with server-sent events `status`, `data`, `token`, `done` or `error` |
-| `POST /api/admin/jobs/{refresh\|rank}` | Queue a job |
+| `POST /api/backtests` | Run a strategy on stored daily price bars and save the run (`201`) |
+| `GET /api/backtests?limit=20` | List recent saved backtest runs |
+| `GET /api/backtests/{run_id}` | Fetch one saved backtest run with equity curve and closed trades |
+| `POST /api/admin/jobs/{refresh\|rank\|history}` | Queue a job |
 | `GET /api/admin/jobs` | Recent jobs |
 | `GET /api/admin/analytics` | Question outcomes and latency |
 
