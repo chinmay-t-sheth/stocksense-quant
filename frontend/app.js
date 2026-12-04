@@ -19,6 +19,14 @@ const STAGES = {
 
 const $ = (id) => document.getElementById(id);
 
+// SVG helper hoisted here so both the backtest equity chart and the company price chart can use it.
+const svg = (tag, attributes, text) => {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(props)) {
@@ -527,14 +535,172 @@ async function showRankings() {
   }
 }
 
-/* ---------- company ---------- */
+/* ---------- backtest ---------- */
 
-const svg = (tag, attributes, text) => {
-  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
-  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
-  if (text !== undefined) node.textContent = text;
-  return node;
-};
+const BACKTEST_METRICS = [
+  ["total_return", "Total return", "pct", true],
+  ["cagr", "CAGR", "pct", true],
+  ["max_drawdown", "Max drawdown", "pct", false],
+  ["sharpe", "Sharpe", "ratio", true],
+  ["trade_count", "Closed trades", "count", false],
+  ["win_rate", "Win rate", "ratio", true],
+  ["payoff_ratio", "Payoff ratio", "ratio", true],
+  ["average_exposure", "Avg exposure", "pct", false],
+  ["total_costs", "Total costs", "inr", false],
+  ["benchmark_total_return", "Benchmark return", "pct", true],
+  ["excess_return", "Excess vs benchmark", "pct", true],
+];
+
+function equityChart(curve) {
+  const width = 720, height = 280, left = 70, right = 12, top = 12, bottom = 26;
+  const series = curve.map((p) => p.equity);
+  const bench = curve.map((p) => p.benchmark).filter((v) => v !== null);
+  let low = Math.min(...series, ...bench), high = Math.max(...series, ...bench);
+  if (low === high) { low -= 1; high += 1; }
+  const pad = (high - low) * 0.05;
+  low -= pad; high += pad;
+  const x = (i) => left + (curve.length === 1 ? 0 : (i / (curve.length - 1)) * (width - left - right));
+  const y = (v) => top + (1 - (v - low) / (high - low)) * (height - top - bottom);
+  const chart = svg("svg", { class: "chart", viewBox: `0 0 ${width} ${height}`, role: "img",
+    "aria-label": "Strategy equity against equal-weight benchmark" });
+  for (let step = 0; step <= 4; step += 1) {
+    const value = low + ((high - low) * step) / 4;
+    chart.append(svg("line", { class: "grid", x1: left, x2: width - right, y1: y(value), y2: y(value) }),
+      svg("text", { class: "axis", x: left - 8, y: y(value) + 4, "text-anchor": "end" },
+        `₹${number(value, 0)}`));
+  }
+  for (const [index, anchor] of [[0, "start"], [Math.floor((curve.length - 1) / 2), "middle"], [curve.length - 1, "end"]]) {
+    chart.append(svg("text", { class: "axis", x: x(index), y: height - 8, "text-anchor": anchor }, day(curve[index].date)));
+  }
+  const benchPoints = curve.map((p, i) => [i, p.benchmark]).filter(([, v]) => v !== null);
+  if (benchPoints.length) {
+    chart.append(svg("path", { class: "bench",
+      d: benchPoints.map(([i, v], k) => `${k ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("") }));
+  }
+  chart.append(svg("path", { class: "line",
+    d: series.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("") }));
+  return chart;
+}
+
+function tradesTable(trades) {
+  if (!trades.length) return el("p", { class: "empty" }, "No closed trades.");
+  const head = el("tr", {}, ...[
+    "Symbol", "Qty", "Entry", "Exit", "Avg cost", "Exit price", "Sell costs", "P&L",
+  ].map((label) => el("th", { scope: "col" }, label)));
+  const body = trades.map((t) => el("tr", {},
+    el("td", { class: "text" }, companyLink(t.symbol)),
+    el("td", {}, String(t.quantity)),
+    el("td", {}, day(t.entry_date)),
+    el("td", {}, day(t.exit_date)),
+    el("td", {}, format("inr", t.avg_cost)),
+    el("td", {}, format("inr", t.exit_price)),
+    el("td", {}, format("inr", t.sell_costs)),
+    el("td", { class: t.pnl >= 0 ? "pos" : "neg" }, format("inr", t.pnl))));
+  return el("div", { class: "table-wrap", tabindex: "0", role: "region", "aria-label": "Closed trades" },
+    el("table", {}, el("caption", { class: "sr-only" }, "Closed trades"),
+      el("thead", {}, head), el("tbody", {}, ...body)));
+}
+
+function renderBacktest(run) {
+  const parts = [];
+  parts.push(el("h2", {}, `${run.strategy_name} · ${run.start_date} to ${run.end_date} · ${run.symbols_count} symbols`));
+  parts.push(el("p", { class: "hint" }, `Run ${run.run_id.slice(0, 8)} · ${day(run.created_at)}`
+    + (run.zero_costs ? " · zero-cost run" : "")));
+  for (const w of run.warnings) parts.push(el("p", { class: "banner warn" }, w));
+  parts.push(el("dl", { class: "metrics" }, ...BACKTEST_METRICS.map(([key, label, unit, signed]) => {
+    const value = run[key];
+    return el("div", { class: "metric" }, el("dt", {}, label),
+      el("dd", { class: signed && value !== null ? (value >= 0 ? "pos" : "neg") : null }, format(unit, value)));
+  })));
+  parts.push(el("h2", {}, "Equity curve"),
+    el("div", { class: "chart-box" }, equityChart(run.equity_curve),
+      el("p", { class: "legend" }, "Solid: strategy equity. Dashed: equal-weight buy-and-hold.")));
+  parts.push(el("h2", {}, "Closed trades"), tradesTable(run.trades));
+  $("backtest-result").replaceChildren(...parts);
+}
+
+function backtestPayload(form) {
+  const data = new FormData(form);
+  const num = (k) => Number(data.get(k));
+  const symbols = (data.get("symbols") || "").trim();
+  return {
+    strategy: data.get("strategy"),
+    fast: num("fast"),
+    slow: num("slow"),
+    start: data.get("start") || null,
+    end: data.get("end") || null,
+    initial_cash: num("initial_cash"),
+    position_pct: num("position_pct") / 100,
+    slippage_bps: num("slippage_bps"),
+    max_volume_pct: num("max_volume_pct") / 100,
+    risk_free_annual: num("risk_free_annual") / 100,
+    zero_costs: data.get("zero_costs") === "on",
+    symbols: symbols ? symbols.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean) : null,
+  };
+}
+
+async function runBacktest(event) {
+  event.preventDefault();
+  const button = $("backtest-run");
+  button.disabled = true;
+  loading($("backtest-result"), "Running backtest");
+  try {
+    const response = await fetch("/api/backtests", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(backtestPayload(event.target)),
+    });
+    const body = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(errorText(body, response.status));
+    renderBacktest(body.backtest);
+    showRecentBacktests();
+  } catch (error) {
+    failure($("backtest-result"), error.message, () => runBacktest(event));
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function showRecentBacktests() {
+  loading($("backtest-recent"), "Loading recent runs");
+  try {
+    const { backtests } = await getJSON("/api/backtests?limit=10");
+    if (!backtests.length) {
+      $("backtest-recent").replaceChildren(el("p", { class: "empty" }, "No saved backtests yet."));
+      return;
+    }
+    const rows = backtests.map((r) => el("tr", {},
+      el("td", {}, el("button", { type: "button", class: "link", onclick: () => loadBacktest(r.run_id) },
+        `${r.strategy_name} ${r.params.fast}/${r.params.slow}`)),
+      el("td", {}, `${r.start_date} → ${r.end_date}`),
+      el("td", { class: r.total_return >= 0 ? "pos" : "neg" }, format("pct", r.total_return)),
+      el("td", {}, format("ratio", r.sharpe)),
+      el("td", {}, day(r.created_at))));
+    $("backtest-recent").replaceChildren(el("div", { class: "table-wrap" },
+      el("table", {}, el("caption", { class: "sr-only" }, "Recent backtests"),
+        el("thead", {}, el("tr", {}, ...["Run", "Window", "Return", "Sharpe", "Created"]
+          .map((h) => el("th", { scope: "col" }, h)))),
+        el("tbody", {}, ...rows))));
+  } catch (error) {
+    failure($("backtest-recent"), error.message, showRecentBacktests);
+  }
+}
+
+async function loadBacktest(runId) {
+  loading($("backtest-result"), "Loading run");
+  try {
+    const { backtest } = await getJSON(`/api/backtests/${encodeURIComponent(runId)}`);
+    renderBacktest(backtest);
+  } catch (error) {
+    failure($("backtest-result"), error.message, () => loadBacktest(runId));
+  }
+}
+
+function setUpBacktest() {
+  $("backtest-form").addEventListener("submit", runBacktest);
+}
+
+/* ---------- company ---------- */
 
 function lineChart(history, readout) {
   const { dates, close } = history;
@@ -672,7 +838,7 @@ async function showCompany(symbol) {
 
 /* ---------- routing ---------- */
 
-const TITLES = { ask: "Ask", screener: "Screener", rankings: "Rankings" };
+const TITLES = { ask: "Ask", screener: "Screener", rankings: "Rankings", backtest: "Backtest" };
 
 function route() {
   const [, name = "ask", argument] = location.hash.split("/");
@@ -689,10 +855,12 @@ function route() {
     document.title = `${TITLES[view]} · StockSense`;
     if (view === "screener") showScreener();
     if (view === "rankings") showRankings();
+    if (view === "backtest") showRecentBacktests();
   }
 }
 
 setUpAsk();
+setUpBacktest();
 $("screener-search").addEventListener("input", () => screener.rows && drawScreener());
 $("screener-sector").addEventListener("change", () => screener.rows && drawScreener());
 $("rankings-search").addEventListener("input", () => rankings.data && drawRankings());

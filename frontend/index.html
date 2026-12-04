@@ -17,6 +17,7 @@
       <a href="#/ask" data-nav="ask">Ask</a>
       <a href="#/screener" data-nav="screener">Screener</a>
       <a href="#/rankings" data-nav="rankings">Rankings</a>
+      <a href="#/backtest" data-nav="backtest">Backtest</a>
     </nav>
     <p id="data-status" class="data-status" role="status">Checking data…</p>
   </header>
@@ -87,6 +88,41 @@
         <p id="rankings-count" class="count" role="status"></p>
       </div>
       <div id="rankings-body" class="panel"></div>
+    </section>
+
+    <section id="view-backtest" class="view" aria-labelledby="backtest-title" hidden>
+      <h1 id="backtest-title">Backtest a strategy</h1>
+      <p class="lead">Run a long-only, daily-bar strategy on stored prices. Costs are always on.
+        A backtest measures historical rules; it is not a forecast.</p>
+      <form id="backtest-form" class="backtest-form">
+        <div class="form-grid">
+          <label>Strategy
+            <select name="strategy"><option value="sma_crossover">SMA crossover</option></select>
+          </label>
+          <label>Fast SMA <input name="fast" type="number" min="1" max="250" value="30" required></label>
+          <label>Slow SMA <input name="slow" type="number" min="2" max="500" value="100" required></label>
+          <label>Start <input name="start" type="date" value="2020-01-01" required></label>
+          <label>End <input name="end" type="date"></label>
+          <label>Initial cash (₹) <input name="initial_cash" type="number" min="1000" step="1000" value="1000000" required></label>
+          <label>Position % <input name="position_pct" type="number" min="1" max="100" step="1" value="10" required></label>
+        </div>
+        <details>
+          <summary>Advanced</summary>
+          <div class="form-grid">
+            <label>Symbols (comma-separated, blank = all)
+              <input name="symbols" type="text" placeholder="TCS, INFY">
+            </label>
+            <label>Slippage (bps) <input name="slippage_bps" type="number" min="0" step="0.1" value="5"></label>
+            <label>Max volume % <input name="max_volume_pct" type="number" min="1" max="100" step="1" value="10"></label>
+            <label>Risk-free rate % <input name="risk_free_annual" type="number" min="0" max="50" step="0.1" value="0"></label>
+            <label class="check-line"><input name="zero_costs" type="checkbox"> Zero costs (labels the run)</label>
+          </div>
+        </details>
+        <p class="form-actions"><button type="submit" class="button primary" id="backtest-run">Run backtest</button></p>
+      </form>
+      <div id="backtest-result" class="panel" aria-live="polite"></div>
+      <h2>Recent runs</h2>
+      <div id="backtest-recent" class="panel"></div>
     </section>
 
     <section id="view-company" class="view" aria-live="polite" hidden></section>
