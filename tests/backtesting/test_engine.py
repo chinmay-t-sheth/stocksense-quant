@@ -173,32 +173,67 @@ def test_cash_curve_is_recorded_each_day():
     result = BacktestEngine(TCS_PRICES, Scripted(script), free_broker(), 10_000).run()
     assert [c for _, c in result.cash_curve] == [10_000, 8_900, 8_900, 10_200, 10_200]
 
-def test_default_order_funds_the_alphabetically_first_stock_when_cash_is_short():
+
+def fill_quantities(result):
+    return {f.symbol: f.quantity for f in result.fills}
+
+
+def test_short_cash_is_shared_equally_between_buys():
+    # Wants 10 + 10 at 100 = 2,000 but has 1,000: factor 0.5 -> 5 shares each.
     data = PriceData(flat("AAA", range(3)) + flat("BBB", range(3)))
-    script = {0: [(Side.BUY, "BBB", 10), (Side.BUY, "AAA", 10)]}   # 1,000 each; cash for one
+    script = {0: [(Side.BUY, "BBB", 10), (Side.BUY, "AAA", 10)]}
     result = BacktestEngine(data, Scripted(script), free_broker(), 1_000).run()
-    assert [f.symbol for f in result.fills] == ["AAA"]
+    assert fill_quantities(result) == {"AAA": 5, "BBB": 5}
+    assert result.rejections == []
+    assert result.final_cash == 0
+
+
+def test_three_way_split_rounds_down_and_keeps_the_leftover_cash():
+    # Wants 3,000 with 1,000: factor 1/3 -> 3 shares each (900), 100 left.
+    data = PriceData(
+        flat("AAA", range(3)) + flat("BBB", range(3)) + flat("CCC", range(3))
+    )
+    script = {0: [(Side.BUY, s, 10) for s in ("AAA", "BBB", "CCC")]}
+    result = BacktestEngine(data, Scripted(script), free_broker(), 1_000).run()
+    assert fill_quantities(result) == {"AAA": 3, "BBB": 3, "CCC": 3}
+    assert result.final_cash == 100
+
+
+def test_a_buy_scaled_to_zero_shares_is_rejected_with_a_reason():
+    # Wants 1,100 with 150: factor 0.136 -> AAA 10 -> 1 share, BBB 1 -> 0 shares.
+    data = PriceData(flat("AAA", range(3)) + flat("BBB", range(3)))
+    script = {0: [(Side.BUY, "AAA", 10), (Side.BUY, "BBB", 1)]}
+    result = BacktestEngine(data, Scripted(script), free_broker(), 150).run()
+    assert fill_quantities(result) == {"AAA": 1}
     assert [r.order.symbol for r in result.rejections] == ["BBB"]
+    assert "insufficient cash" in result.rejections[0].reason
 
 
-def test_a_custom_priority_changes_who_gets_the_cash():
+def test_priority_does_not_change_who_gets_the_cash():
     data = PriceData(flat("AAA", range(3)) + flat("BBB", range(3)))
     script = {0: [(Side.BUY, "AAA", 10), (Side.BUY, "BBB", 10)]}
-    result = BacktestEngine(
+    default = BacktestEngine(data, Scripted(script), free_broker(), 1_000).run()
+    reversed_ = BacktestEngine(
         data, Scripted(script), free_broker(), 1_000,
         order_priority=lambda o: -ord(o.symbol[0]),
     ).run()
-    assert [f.symbol for f in result.fills] == ["BBB"]
-    assert [r.order.symbol for r in result.rejections] == ["AAA"]
+    assert fill_quantities(default) == fill_quantities(reversed_) == {"AAA": 5, "BBB": 5}
+    assert default.final_cash == reversed_.final_cash
 
 
-def test_seeded_priority_is_repeatable():
-    data = PriceData(flat("AAA", range(3)) + flat("BBB", range(3)) + flat("CCC", range(3)))
+def test_seeded_priority_is_repeatable_and_does_not_change_funding():
+    data = PriceData(
+        flat("AAA", range(3)) + flat("BBB", range(3)) + flat("CCC", range(3))
+    )
     script = {0: [(Side.BUY, s, 10) for s in ("AAA", "BBB", "CCC")]}
-    runs = [
-        BacktestEngine(data, Scripted(script), free_broker(), 1_000,
-                       order_priority=seeded_priority(7)).run()
-        for _ in range(2)
-    ]
-    assert [f.symbol for f in runs[0].fills] == [f.symbol for f in runs[1].fills]
-    assert len(runs[0].fills) == 1
+
+    def run(seed):
+        return BacktestEngine(
+            data, Scripted(script), free_broker(), 1_000,
+            order_priority=seeded_priority(seed),
+        ).run()
+
+    assert run(7).fills == run(7).fills
+    assert {tuple(sorted(fill_quantities(run(s)).items())) for s in range(10)} == {
+        (("AAA", 3), ("BBB", 3), ("CCC", 3))
+    }

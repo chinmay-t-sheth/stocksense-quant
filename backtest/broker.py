@@ -5,8 +5,29 @@ what to trade; it only decides whether and at what price it happens.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from backtest.costs import CostModel
 from backtest.models import Bar, Fill, Order, Rejection, Side
+
+
+@dataclass(frozen=True)
+class Quote:
+    """What an order would cost if it ran now: after the volume cap and
+    slippage, before the cash check."""
+    order: Order
+    bar: Bar
+    quantity: int
+    price: float
+    costs: float
+
+    @property
+    def value(self) -> float:
+        return self.quantity * self.price
+
+    @property
+    def cash_needed(self) -> float:
+        return self.value + self.costs
 
 
 class Broker:
@@ -24,9 +45,10 @@ class Broker:
         self.slippage_bps = slippage_bps
         self.max_volume_pct = max_volume_pct
 
-    def execute(
-        self, order: Order, bar: Bar, cash: float, held_quantity: int
-    ) -> Fill | Rejection:
+    def plan(
+        self, order: Order, bar: Bar, held_quantity: int = 0
+    ) -> Quote | Rejection:
+        """Everything that decides price and size, except available cash."""
         if order.symbol != bar.symbol:
             raise ValueError(f"Order for {order.symbol} given a {bar.symbol} bar")
         if bar.date <= order.placed_on:
@@ -51,21 +73,28 @@ class Broker:
 
         slip = self.slippage_bps / 10_000
         price = bar.open * (1 + slip) if order.side is Side.BUY else bar.open * (1 - slip)
-        value = quantity * price
-        costs = self.cost_model.total(order.side, value)
+        costs = self.cost_model.total(order.side, quantity * price)
+        return Quote(order=order, bar=bar, quantity=quantity, price=price, costs=costs)
 
-        if order.side is Side.BUY and value + costs > cash:
+    def execute(
+        self, order: Order, bar: Bar, cash: float, held_quantity: int
+    ) -> Fill | Rejection:
+        quote = self.plan(order, bar, held_quantity)
+        if isinstance(quote, Rejection):
+            return quote
+
+        if order.side is Side.BUY and quote.cash_needed > cash:
             return self._reject(
                 order, bar,
-                f"insufficient cash: need {value + costs:.2f}, have {cash:.2f}",
+                f"insufficient cash: need {quote.cash_needed:.2f}, have {cash:.2f}",
             )
 
         return Fill(
             symbol=order.symbol,
             side=order.side,
-            quantity=quantity,
-            price=price,
-            costs=costs,
+            quantity=quote.quantity,
+            price=quote.price,
+            costs=quote.costs,
             filled_on=bar.date,
         )
 
