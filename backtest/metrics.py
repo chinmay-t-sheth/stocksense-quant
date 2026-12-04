@@ -11,6 +11,7 @@ from datetime import date
 
 from backtest.data import PriceData
 from backtest.engine import BacktestResult
+from backtest.models import ClosedTrade
 
 TRADING_DAYS_PER_YEAR = 252      # a common convention, not an exact count
 MIN_TRADES_FOR_CONFIDENCE = 30
@@ -90,6 +91,32 @@ def buy_and_hold_curve(
     return curve
 
 
+def trade_return(trade: ClosedTrade) -> float:
+    """One closed trade's result (after costs) as a fraction of what was paid."""
+    return trade.pnl / (trade.avg_cost * trade.quantity)
+
+
+def win_loss_stats(
+    trades: list[ClosedTrade],
+) -> tuple[float | None, float | None, float | None]:
+    """(average win, average loss, payoff ratio), as returns per trade.
+
+    The average loss is negative. The payoff ratio is average win divided by
+    the size of the average loss. A trade with exactly zero result is in
+    neither average. Any figure with nothing to average is None.
+    """
+    wins = [trade_return(t) for t in trades if t.pnl > 0]
+    losses = [trade_return(t) for t in trades if t.pnl < 0]
+    average_win = sum(wins) / len(wins) if wins else None
+    average_loss = sum(losses) / len(losses) if losses else None
+    payoff = (
+        average_win / abs(average_loss)
+        if average_win is not None and average_loss is not None
+        else None
+    )
+    return average_win, average_loss, payoff
+
+
 @dataclass
 class PerformanceReport:
     strategy_name: str
@@ -112,6 +139,10 @@ class PerformanceReport:
     benchmark_total_return: float | None
     excess_return: float | None
     average_exposure: float | None
+    benchmark_max_drawdown: float | None = None
+    average_win: float | None = None
+    average_loss: float | None = None
+    payoff_ratio: float | None = None
     warnings: list[str] = field(default_factory=list)
 
 
@@ -141,6 +172,10 @@ def build_report(
     benchmark_ret = (
         total_return([v for _, v in benchmark_curve]) if benchmark_curve else None
     )
+    benchmark_dd = (
+        max_drawdown([v for _, v in benchmark_curve]) if benchmark_curve else None
+    )
+    average_win, average_loss, payoff = win_loss_stats(trades)
     exposure = None
     if result.cash_curve:
         shares_in_stocks = [
@@ -205,6 +240,10 @@ def build_report(
         benchmark_total_return=benchmark_ret,
         excess_return=None if benchmark_ret is None else ret - benchmark_ret,
         average_exposure=exposure,
+        benchmark_max_drawdown=benchmark_dd,
+        average_win=average_win,
+        average_loss=average_loss,
+        payoff_ratio=payoff,
         warnings=warnings,
     )
 
@@ -229,11 +268,14 @@ def format_report(r: PerformanceReport) -> str:
         f"Sharpe ratio    : {_num(r.sharpe)} (risk-free {_pct(r.risk_free_annual)})",
         f"Closed trades   : {r.trade_count}",
         f"Win rate        : {_pct(r.win_rate)}",
+        f"Avg win / loss  : {_pct(r.average_win)} / {_pct(r.average_loss)} per trade, after costs",
+        f"Payoff ratio    : {_num(r.payoff_ratio)} (average win divided by average loss)",
         f"Costs paid      : {r.total_costs:,.2f}",
         f"Turnover        : {r.turnover:.2f}x average equity",
         f"Avg exposure    : {_pct(r.average_exposure)} of equity held in stocks",
         f"Rejected orders : {r.rejected_orders}",
         f"Benchmark return: {_pct(r.benchmark_total_return)} (equal-weight buy-and-hold, no costs)",
+        f"Bench drawdown  : {_pct(r.benchmark_max_drawdown)}",
         f"Excess return   : {_pct(r.excess_return)}",
     ]
     if r.warnings:
