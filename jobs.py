@@ -8,8 +8,7 @@ import logging
 import queue
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, time, timedelta, timezone
-
+from datetime import date, datetime, time, timedelta, timezone
 import httpx
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
@@ -21,13 +20,19 @@ from database import ChatLog, JobRun, SessionLocal, utcnow
 from rankings import IST, RESULTS_READY, latest_expected_session, latest_ranking, save_run
 from store import save_company
 from universe import SYMBOLS
+import price_store
+from backtest.quality import check_rows
 
 logger = logging.getLogger("stocksense.jobs")
 
-TIMEOUTS = {"refresh": timedelta(minutes=20), "rank": timedelta(minutes=60)}
-RETRY_AFTER_FAILURE = {"refresh": timedelta(minutes=15), "rank": timedelta(minutes=30)}
+TIMEOUTS = {"refresh": timedelta(minutes=20), "rank": timedelta(minutes=60),
+            "history": timedelta(minutes=30)}
+RETRY_AFTER_FAILURE = {"refresh": timedelta(minutes=15), "rank": timedelta(minutes=30),
+                       "history": timedelta(minutes=30)}
 MIN_REFRESH_SHARE = 0.5
 MIN_RANKING_SHARE = 0.8
+MIN_HISTORY_SHARE = 0.8
+HISTORY_START = date(2018, 1, 1)   # includes the 2020 crash; gives indicator warm-up room
 FETCH_WORKERS = 4
 
 
@@ -105,9 +110,53 @@ def run_ranking() -> str:
         save_run(db, frame, len(universe))
     return f"Published {count} of {len(universe)} stocks."
 
+def refresh_history() -> str:
+    """Download and store daily price history for every covered company.
 
-JOBS = {"refresh": refresh_fundamentals, "rank": run_ranking}
+    Only finished sessions are requested: Yahoo's end date is exclusive, so
+    ending at today's IST date leaves today's possibly unfinished bar out.
+    A company whose new download fails the quality checks keeps its old history.
+    """
+    end = datetime.now(IST).date()
 
+    def fetch(symbol: str):
+        try:
+            return symbol, providers.fetch_yahoo_history(symbol, HISTORY_START, end)
+        except providers.ProviderError as exc:
+            logger.warning("%s", exc)
+        except Exception:
+            logger.exception("Price history failed for %s", symbol)
+        return symbol, None
+
+    with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
+        fetched = list(pool.map(fetch, SYMBOLS))
+
+    stored, warnings, failed = 0, 0, []
+    with SessionLocal() as db:
+        for symbol, rows in fetched:
+            if rows is None:
+                failed.append(symbol)
+                continue
+            result = check_rows(symbol, rows)
+            for issue in result.issues:
+                logger.warning("%s %s %s: %s", symbol, issue.day, issue.code, issue.detail)
+            if not result.usable:
+                logger.warning("%s history not stored: %s", symbol, result.reason)
+                failed.append(symbol)
+                continue
+            price_store.save_history(db, result)
+            stored += 1
+            warnings += sum(1 for issue in result.issues if issue.severity == "warning")
+    detail = (f"Stored price history for {stored} of {len(SYMBOLS)} companies "
+              f"({warnings} data warnings).")
+    if failed:
+        detail += f" Failed: {', '.join(failed[:15])}."
+    if stored < len(SYMBOLS) * MIN_HISTORY_SHARE:
+        raise RuntimeError(detail)
+    return detail
+
+
+JOBS = {"refresh": refresh_fundamentals, "rank": run_ranking, "history": refresh_history}
 
 def release(job_id: int) -> None:
     """Free a job interrupted by shutdown so it can run again immediately."""

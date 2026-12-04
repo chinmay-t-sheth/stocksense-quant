@@ -3,18 +3,20 @@
 import json
 import logging
 from contextlib import asynccontextmanager
+from datetime import date
 from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 from sqlalchemy import func, select
 from sse_starlette.sse import EventSourceResponse
 
+import backtest_store
 import chat
 import llm
 from config import BASE_DIR, settings
@@ -90,6 +92,42 @@ class ChatRequest(BaseModel):
         if not value:
             raise ValueError("question must not be blank")
         return value
+
+
+class BacktestRequest(BaseModel):
+    strategy: Literal["sma_crossover"] = "sma_crossover"
+    fast: int = Field(default=20, ge=1, le=250)
+    slow: int = Field(default=50, ge=2, le=500)
+    position_pct: float = Field(default=0.10, gt=0.0, le=1.0)
+    initial_cash: float = Field(default=1_000_000.0, ge=1_000.0, le=1_000_000_000.0)
+    start: date | None = None
+    end: date | None = None
+    symbols: list[str] | None = Field(default=None, max_length=50)
+    slippage_bps: float = Field(default=5.0, ge=0.0, lt=10_000.0)
+    max_volume_pct: float = Field(default=0.10, gt=0.0, le=1.0)
+    zero_costs: bool = False
+    risk_free_annual: float = Field(default=0.0, ge=0.0, le=0.5)
+
+    @field_validator("symbols")
+    @classmethod
+    def valid_symbols(cls, values: list[str] | None) -> list[str] | None:
+        if values is None:
+            return None
+        cleaned = list(dict.fromkeys(v.strip().upper() for v in values if v.strip()))
+        if not cleaned:
+            raise ValueError("symbols must not be empty when provided")
+        unknown = [s for s in cleaned if s not in SYMBOL_SET]
+        if unknown:
+            raise ValueError(f"Unsupported symbol(s): {', '.join(unknown[:5])}")
+        return cleaned
+
+    @model_validator(mode="after")
+    def check_bounds(self):
+        if self.fast >= self.slow:
+            raise ValueError("fast must be smaller than slow")
+        if self.start and self.end and self.start > self.end:
+            raise ValueError("start must not be after end")
+        return self
 
 
 def _symbol(symbol: str) -> str:
@@ -179,6 +217,49 @@ def rankings(limit: int = Query(default=250, ge=1, le=250)):
     if ranking is None:
         return {"ranking": None}
     return {"ranking": {**ranking, "rows": ranking["rows"][:limit]}}
+
+
+@app.post("/api/backtests", status_code=201)
+@limiter.limit("10/minute")
+def create_backtest(request: Request, body: BacktestRequest):
+    with SessionLocal() as db:
+        try:
+            run_id, _, _, _ = backtest_store.execute_and_save(
+                db,
+                strategy_name=body.strategy,
+                fast=body.fast,
+                slow=body.slow,
+                position_pct=body.position_pct,
+                initial_cash=body.initial_cash,
+                start=body.start,
+                end=body.end,
+                symbols=body.symbols,
+                slippage_bps=body.slippage_bps,
+                max_volume_pct=body.max_volume_pct,
+                zero_costs=body.zero_costs,
+                risk_free_annual=body.risk_free_annual,
+                save=True,
+            )
+        except ValueError as exc:
+            message = str(exc)
+            status = 503 if "price history" in message.lower() else 400
+            raise HTTPException(status_code=status, detail=message) from exc
+        return {"backtest": backtest_store.get_backtest(db, run_id)}
+
+
+@app.get("/api/backtests")
+def list_backtests(limit: int = Query(default=20, ge=1, le=100)):
+    with SessionLocal() as db:
+        return {"backtests": backtest_store.list_backtests(db, limit=limit)}
+
+
+@app.get("/api/backtests/{run_id}")
+def get_backtest(run_id: str):
+    with SessionLocal() as db:
+        run = backtest_store.get_backtest(db, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Backtest run not found.")
+    return {"backtest": run}
 
 
 @app.post("/api/chat")

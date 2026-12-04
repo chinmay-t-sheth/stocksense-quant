@@ -101,6 +101,31 @@ class JobRun(Base):
               postgresql_where=text("status = 'running'")),
     )
 
+class PriceBar(Base):
+    """One trading day for one company. Open, high, low and close are
+    split-adjusted by Yahoo; adj_close also adjusts for dividends."""
+
+    __tablename__ = "price_bars"
+    symbol = Column(String(20), primary_key=True)
+    day = Column(Date, primary_key=True)
+    open = Column(Float, nullable=False)
+    high = Column(Float, nullable=False)
+    low = Column(Float, nullable=False)
+    close = Column(Float, nullable=False)
+    adj_close = Column(Float, nullable=False)
+    volume = Column(Float, nullable=False)
+
+
+class PriceSeries(Base):
+    """Status of one company's stored history. Only usable series are stored."""
+
+    __tablename__ = "price_series"
+    symbol = Column(String(20), primary_key=True)
+    first_day = Column(Date, nullable=False)
+    last_day = Column(Date, nullable=False)
+    row_count = Column(Integer, nullable=False)
+    issue_counts = Column(Text, nullable=False)  # JSON, e.g. {"large_move": 1}
+    fetched_at = Column(DateTime, nullable=False)
 
 class ChatLog(Base):
     __tablename__ = "chat_log"
@@ -113,6 +138,67 @@ class ChatLog(Base):
     cached = Column(Boolean, nullable=False, default=False)
     latency_ms = Column(Integer, nullable=False)
     created_at = Column(DateTime, nullable=False, index=True)
+
+
+class BacktestRun(Base):
+    """Summary, parameters, and equity curve of one completed backtest run."""
+
+    __tablename__ = "backtest_runs"
+    run_id = Column(String(36), primary_key=True)
+    strategy_name = Column(String(50), nullable=False, index=True)
+    params = Column(Text, nullable=False)
+    symbols_count = Column(Integer, nullable=False)
+    start_date = Column(Date, nullable=False)
+    end_date = Column(Date, nullable=False)
+    period_days = Column(Integer, nullable=False)
+    initial_cash = Column(Float, nullable=False)
+    final_equity = Column(Float, nullable=False)
+    final_cash = Column(Float, nullable=False)
+    total_return = Column(Float, nullable=False)
+    cagr = Column(Float, nullable=True)
+    max_drawdown = Column(Float, nullable=False)
+    sharpe = Column(Float, nullable=True)
+    risk_free_annual = Column(Float, nullable=False, default=0.0)
+    trade_count = Column(Integer, nullable=False)
+    win_rate = Column(Float, nullable=True)
+    average_win = Column(Float, nullable=True)
+    average_loss = Column(Float, nullable=True)
+    payoff_ratio = Column(Float, nullable=True)
+    total_costs = Column(Float, nullable=False)
+    total_traded_value = Column(Float, nullable=False)
+    turnover = Column(Float, nullable=False)
+    average_exposure = Column(Float, nullable=True)
+    rejected_orders = Column(Integer, nullable=False)
+    dropped_orders = Column(Integer, nullable=False)
+    open_positions_count = Column(Integer, nullable=False)
+    benchmark_total_return = Column(Float, nullable=True)
+    benchmark_max_drawdown = Column(Float, nullable=True)
+    excess_return = Column(Float, nullable=True)
+    zero_costs = Column(Boolean, nullable=False, default=False)
+    warnings = Column(Text, nullable=False)
+    equity_curve = Column(Text, nullable=False)
+    created_at = Column(DateTime, nullable=False, index=True)
+    trades = relationship("BacktestTrade", back_populates="run", cascade="all, delete-orphan")
+
+
+class BacktestTrade(Base):
+    """One closed round-trip trade belonging to a BacktestRun."""
+
+    __tablename__ = "backtest_trades"
+    id = Column(Integer, primary_key=True)
+    run_id = Column(
+        String(36), ForeignKey("backtest_runs.run_id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    symbol = Column(String(20), nullable=False, index=True)
+    quantity = Column(Integer, nullable=False)
+    entry_date = Column(Date, nullable=False)
+    exit_date = Column(Date, nullable=False)
+    avg_cost = Column(Float, nullable=False)
+    exit_price = Column(Float, nullable=False)
+    sell_costs = Column(Float, nullable=False)
+    pnl = Column(Float, nullable=False)
+    run = relationship("BacktestRun", back_populates="trades")
 
 
 def make_engine(url: str):
