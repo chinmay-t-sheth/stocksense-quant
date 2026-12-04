@@ -543,7 +543,7 @@ const BACKTEST_METRICS = [
   ["max_drawdown", "Max drawdown", "pct", false],
   ["sharpe", "Sharpe", "ratio", true],
   ["trade_count", "Closed trades", "count", false],
-  ["win_rate", "Win rate", "ratio", true],
+  ["win_rate", "Win rate", "pct", true],
   ["payoff_ratio", "Payoff ratio", "ratio", true],
   ["average_exposure", "Avg exposure", "pct", false],
   ["total_costs", "Total costs", "inr", false],
@@ -608,7 +608,10 @@ function renderBacktest(run) {
     + (run.zero_costs ? " · zero-cost run" : "")));
   for (const w of run.warnings) parts.push(el("p", { class: "banner warn" }, w));
   parts.push(el("dl", { class: "metrics" }, ...BACKTEST_METRICS.map(([key, label, unit, signed]) => {
-    const value = run[key];
+    let value = run[key];
+    if (unit === "pct" && value !== null && value !== undefined) {
+      value = value * 100;
+    }
     return el("div", { class: "metric" }, el("dt", {}, label),
       el("dd", { class: signed && value !== null ? (value >= 0 ? "pos" : "neg") : null }, format(unit, value)));
   })));
@@ -669,13 +672,16 @@ async function showRecentBacktests() {
       $("backtest-recent").replaceChildren(el("p", { class: "empty" }, "No saved backtests yet."));
       return;
     }
-    const rows = backtests.map((r) => el("tr", {},
-      el("td", {}, el("button", { type: "button", class: "link", onclick: () => loadBacktest(r.run_id) },
-        `${r.strategy_name} ${r.params.fast}/${r.params.slow}`)),
-      el("td", {}, `${r.start_date} → ${r.end_date}`),
-      el("td", { class: r.total_return >= 0 ? "pos" : "neg" }, format("pct", r.total_return)),
-      el("td", {}, format("ratio", r.sharpe)),
-      el("td", {}, day(r.created_at))));
+    const rows = backtests.map((r) => {
+      const retPct = r.total_return !== null ? r.total_return * 100 : null;
+      return el("tr", {},
+        el("td", {}, el("button", { type: "button", class: "link", onclick: () => loadBacktest(r.run_id) },
+          `${r.strategy_name} ${r.params.fast}/${r.params.slow}`)),
+        el("td", {}, `${r.start_date} → ${r.end_date}`),
+        el("td", { class: r.total_return >= 0 ? "pos" : "neg" }, format("pct", retPct)),
+        el("td", {}, format("ratio", r.sharpe)),
+        el("td", {}, day(r.created_at)));
+    });
     $("backtest-recent").replaceChildren(el("div", { class: "table-wrap" },
       el("table", {}, el("caption", { class: "sr-only" }, "Recent backtests"),
         el("thead", {}, el("tr", {}, ...["Run", "Window", "Return", "Sharpe", "Created"]
