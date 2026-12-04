@@ -170,6 +170,8 @@ Total return, CAGR, maximum drawdown, Sharpe ratio (risk-free rate configurable)
 | Daily bars only | Intraday | Cannot test the intraday ranker | A licensed intraday source |
 | Adjusted prices | Raw prices | Share counts and costs approximate | Raw prices plus corporate-action data |
 
+Cash shortage: when a morning's buys cost more than the cash available after sells, every buy is scaled by the same fraction and rounded down to whole shares, so the outcome does not depend on stock names or processing order. The leftover cash stays unspent. order_priority/seeded_priority remain as a diagnostic and only change the order fills are recorded in.
+
 ### Known limitations
 - Survivorship bias: the 50 companies exist today; failed companies are missing.
 - Yahoo data is unofficial and can contain errors; checks reduce but do not remove this.
