@@ -28,15 +28,12 @@
         <h1 id="ask-title">Ask about 50 NSE companies</h1>
         <button type="button" id="new-chat" class="button ghost" hidden>New chat</button>
       </div>
-      <div id="intro" class="intro">
-        <p>Figures come from stored provider data and are listed under every answer. Try one:</p>
-        <ul id="examples" class="chips"></ul>
-      </div>
+      <p class="lead" id="ask-lead">Every answer comes with its figures in a table, and the date they were fetched.</p>
       <p id="ask-disabled" class="banner warn" hidden>
         Written answers are switched off because no language model key is configured.
         The <a href="#/screener">Screener</a> and <a href="#/rankings">Rankings</a> still work.
       </p>
-      <ol id="conversation" class="conversation"></ol>
+      <ol id="conversation" class="conversation" hidden></ol>
       <form id="composer" class="composer">
         <div id="context" class="context" hidden>
           <span id="context-text"></span>
@@ -45,16 +42,20 @@
         <div class="composer-row">
           <label for="question" class="sr-only">Your question</label>
           <textarea id="question" rows="1" maxlength="500"
-                    placeholder="e.g. Which IT companies have the highest ROE?"></textarea>
+                    placeholder="Ask about a company or sector"></textarea>
           <button type="submit" id="send" class="button primary">Ask</button>
         </div>
-        <p class="hint">Enter to send, Shift+Enter for a new line. Research information only, not advice.</p>
+        <p class="hint">For research only. StockSense does not give buy or sell advice.</p>
       </form>
+      <div id="intro" class="intro">
+        <h2>Questions it can answer</h2>
+        <ul id="examples" class="examples"></ul>
+      </div>
     </section>
 
     <section id="view-screener" class="view" aria-labelledby="screener-title" hidden>
       <h1 id="screener-title">Screener</h1>
-      <p class="lead">Sort and filter company figures. Select a column heading to sort, or a company for details.</p>
+      <p class="lead">Select a column heading to sort by it. The 52-week column shows where the price sits between the year’s low and high.</p>
       <div class="filters">
         <label>Search
           <input id="screener-search" type="search" placeholder="Name or symbol">
@@ -68,21 +69,21 @@
     </section>
 
     <section id="view-rankings" class="view" aria-labelledby="rankings-title" hidden>
-      <h1 id="rankings-title">Intraday behaviour ranking</h1>
-      <p class="lead">Ranks stocks on past 5-minute price movement: how often the daily move was large
-        (movement score) and how steadily price trended (trend score). It has not been backtested and is
-        not a forecast or a trade signal.</p>
+      <h1 id="rankings-title">Which stocks move most in a day</h1>
+      <p class="lead">Movement scores how often a stock made a large move between 9:20 and 15:15. Trend scores how
+        steadily it moved. Both look back over recent sessions. The ranking has not been backtested and is not a forecast
+        or a trade signal.</p>
       <div id="rankings-meta"></div>
       <div class="filters" id="rankings-filters" hidden>
         <label>Search
           <input id="rankings-search" type="search" placeholder="Symbol">
         </label>
-        <label>Large-move bias
+        <label>Large moves
           <select id="rankings-bias">
             <option value="">Any</option>
-            <option value="UPWARD">Upward</option>
-            <option value="DOWNWARD">Downward</option>
-            <option value="BOTH SIDES">Both sides</option>
+            <option value="UPWARD">Mostly up</option>
+            <option value="DOWNWARD">Mostly down</option>
+            <option value="BOTH SIDES">Both ways</option>
           </select>
         </label>
         <p id="rankings-count" class="count" role="status"></p>
@@ -92,30 +93,30 @@
 
     <section id="view-backtest" class="view" aria-labelledby="backtest-title" hidden>
       <h1 id="backtest-title">Backtest a strategy</h1>
-      <p class="lead">Run a long-only, daily-bar strategy on stored prices. Costs are always on.
-        A backtest measures historical rules; it is not a forecast.</p>
+      <p class="lead">See what a moving-average rule would have made on stored daily prices, after charges and slippage,
+        next to simply buying and holding. Past results do not predict future ones.</p>
       <form id="backtest-form" class="backtest-form">
         <div class="form-grid">
-          <label>Strategy
-            <select name="strategy"><option value="sma_crossover">SMA crossover</option></select>
+          <label class="wide">Strategy
+            <select name="strategy"><option value="sma_crossover">Moving-average crossover</option></select>
           </label>
-          <label>Fast SMA <input name="fast" type="number" min="1" max="250" value="30" required></label>
-          <label>Slow SMA <input name="slow" type="number" min="2" max="500" value="100" required></label>
+          <label>Fast average (days) <input name="fast" type="number" min="1" max="250" value="30" required></label>
+          <label>Slow average (days) <input name="slow" type="number" min="2" max="500" value="100" required></label>
           <label>Start <input name="start" type="date" value="2020-01-01" required></label>
           <label>End <input name="end" type="date"></label>
-          <label>Initial cash (₹) <input name="initial_cash" type="number" min="1000" step="1000" value="1000000" required></label>
-          <label>Position % <input name="position_pct" type="number" min="1" max="100" step="1" value="10" required></label>
+          <label>Starting cash (₹) <input name="initial_cash" type="number" min="1000" step="1000" value="1000000" required></label>
+          <label>Per stock (%) <input name="position_pct" type="number" min="1" max="100" step="1" value="10" required></label>
         </div>
         <details>
-          <summary>Advanced</summary>
+          <summary>Costs, limits and symbols</summary>
           <div class="form-grid">
-            <label>Symbols (comma-separated, blank = all)
+            <label class="wide">Symbols (blank for all)
               <input name="symbols" type="text" placeholder="TCS, INFY">
             </label>
             <label>Slippage (bps) <input name="slippage_bps" type="number" min="0" step="0.1" value="5"></label>
-            <label>Max volume % <input name="max_volume_pct" type="number" min="1" max="100" step="1" value="10"></label>
-            <label>Risk-free rate % <input name="risk_free_annual" type="number" min="0" max="50" step="0.1" value="0"></label>
-            <label class="check-line"><input name="zero_costs" type="checkbox"> Zero costs (labels the run)</label>
+            <label>Volume limit (%) <input name="max_volume_pct" type="number" min="1" max="100" step="1" value="10"></label>
+            <label>Risk-free rate (%) <input name="risk_free_annual" type="number" min="0" max="50" step="0.1" value="0"></label>
+            <label class="check-line"><input name="zero_costs" type="checkbox"> Ignore all charges</label>
           </div>
         </details>
         <p class="form-actions"><button type="submit" class="button primary" id="backtest-run">Run backtest</button></p>
