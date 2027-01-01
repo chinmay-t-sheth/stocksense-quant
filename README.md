@@ -20,6 +20,7 @@ Design and the reason for every component: [DESIGN.md](DESIGN.md).
 | Ask | Questions such as "Banks with P/E under 15" or "Compare TCS and Infosys". Every answer shows its data table, dates, and a check that quoted figures exist in the data | Yes |
 | Screener | Sort and filter all companies | No |
 | Rankings | Intraday movement and trend scores for 208 stocks | No |
+| Backtest | Run a moving-average crossover rule on stored daily prices, with trading costs, against equal-weight buy and hold. Recent runs are saved. Needs price history first (see [Maintenance](#maintenance)) | No |
 | Company | Figures with source and date, price chart, business description | No |
 
 ## Run locally
@@ -91,6 +92,8 @@ python3 manage.py rank
 python3 manage.py history
 ```
 
+Every backtest, including one from the Backtest page, needs stored price history, so run `history` once first. The scheduler does not download it, so run `history` again whenever you want newer prices.
+
 ```bash
 python3 manage.py backtest --start 2020-01-01
 ```
@@ -131,6 +134,10 @@ Tools: `list_supported_stocks`, `get_stock_info`, `screen_stocks`, `get_intraday
   "command": "/path/to/stocksense/venv/bin/python",
   "args": ["/path/to/stocksense/mcp_server.py"]}}}
 ```
+
+## Standalone script
+
+`new.py` is a separate research script that ranks stocks by average daily range, wicks and Heikin-Ashi streaks for one target date. The application does not use it, and it is left out of the Docker image.
 
 ## Tests
 

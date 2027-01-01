@@ -11,7 +11,7 @@ People want to ask plain-language questions about Indian stocks and trust the fi
 | Figures and descriptions for 50 NSE companies: look up, compare, screen, summarise by sector | Advice, forecasts, live or paper trading |
 | A ranking of 208 stocks by past intraday behaviour | News, filings, quarterly results, intraday/F&O/shorting backtests |
 | Daily price charts | User accounts and personal data |
-| Daily-bar, long-only strategy backtests on stored history (CLI and API) | User-uploaded strategy code |
+| Daily-bar, long-only strategy backtests on stored history (web page, CLI and API) | User-uploaded strategy code |
 
 ## 2. Constraints that shape the design
 
@@ -27,7 +27,7 @@ People want to ask plain-language questions about Indian stocks and trust the fi
 
 ```
 Browser (static HTML, CSS, JavaScript)
-   │  JSON for screener, rankings, company pages      SSE for questions
+   │  JSON for screener, rankings, backtest, company pages      SSE for questions
    ▼
 FastAPI (one process)
    ├─ read APIs ───────────────────────────────┐
@@ -55,6 +55,7 @@ FastAPI (one process)
 | `backtest/` | Deterministic daily-bar backtesting engine, costs, quality checks, metrics, strategies |
 | `jobs.py`, `manage.py` | Background work, scheduling, and CLI maintenance |
 | `config.py`, `security.py`, `cache.py`, `metrics.py` | Settings, admin key and headers, cache, figure definitions |
+| `new.py` | Standalone research script; not used by the application |
 
 ## 4. A question, step by step
 
@@ -92,7 +93,7 @@ Follow-ups send only earlier **questions** and the **symbols** shown. Answers ar
 | SQLite by default, PostgreSQL supported | Works with no services; scales to a server database | Requiring PostgreSQL | Both must be tested (CI does) | |
 | Admin API key | Only an operator needs protected actions | Accounts and tokens that unlocked nothing for users | One shared secret | Users get personal features |
 | Server-sent events | One-way streaming over HTTP | WebSockets | Proxies must not buffer | Two-way messaging |
-| Plain JavaScript, own chart | Four screens; strict content policy | A framework and a chart library from a CDN | More hand-written interface code | The interface grows substantially |
+| Plain JavaScript, own chart | Five screens; strict content policy | A framework and a chart library from a CDN | More hand-written interface code | The interface grows substantially |
 | No orchestration framework | The flow is a straight line | LangGraph | None for this flow | Branching or looping agent behaviour |
 
 ## 6. Behaviour when things fail
@@ -165,9 +166,9 @@ STT 0.1% buy and sell; stamp duty 0.015% buy; NSE transaction charge 0.00307%; S
 `backtest/metrics.py` computes total return, CAGR (only when `period_days >= 365`), maximum drawdown, Sharpe ratio (risk-free rate configurable), closed trade count, win rate, average win/loss and payoff ratio (per closed trade, after costs), total costs, total traded value, turnover, average stock exposure (`1 - cash/equity`), equal-weight buy-and-hold benchmark return and drawdown, and excess return. Reports automatically attach warnings for `< 30` closed trades, `< 365` days, rejected orders, dropped last-day orders, open end-of-run positions, `< 80%` average exposure vs. the fully invested benchmark, and explicit zero-cost runs.
 
 ### Storage, CLI, API, and verification
-- **History storage:** `jobs.py` (`history` job) fetches daily Yahoo Finance bars from `2018-01-01`, `backtest/quality.py` drops invalid/duplicate/flat-zero-volume placeholder rows (rejecting a series if `< 60` rows or `> 2%` dropped) and warns on `> 40%` daily moves or `> 10`-day gaps, `backtest/loader.py` scales OHLC by `adj_close / close`, and `price_store.py` atomically replaces `price_bars` and `price_series`.
+- **History storage:** `jobs.py` (`history` job, started by hand or through the admin API, never by the scheduler) fetches daily Yahoo Finance bars from `2018-01-01`, `backtest/quality.py` drops invalid/duplicate/flat-zero-volume placeholder rows (rejecting a series if `< 60` rows or `> 2%` dropped) and warns on `> 40%` daily moves or `> 10`-day gaps, `backtest/loader.py` scales OHLC by `adj_close / close`, and `price_store.py` atomically replaces `price_bars` and `price_series`.
 - **Saved runs:** `backtest_store.py` persists `BacktestRun` (summary metrics, params, warnings, equity curve JSON) and `BacktestTrade` (closed round-trip trades) in `backtest_runs` and `backtest_trades`.
-- **Execution surfaces:** `manage.py backtest` (CLI) and `POST /api/backtests`, `GET /api/backtests`, `GET /api/backtests/{run_id}` (HTTP API; no dedicated UI page yet).
+- **Execution surfaces:** `manage.py backtest` (CLI) and `POST /api/backtests`, `GET /api/backtests`, `GET /api/backtests/{run_id}` (HTTP API), and the Backtest page in `frontend/`, which uses that API.
 - **Independent cross-check:** `tests/backtesting/test_crosscheck.py` re-implements SMA signals, next-open fills, statutory delivery costs, proportional cash scaling, portfolio accounting, and metrics independently in plain Python + pandas and verifies numerical agreement across every daily equity point, cash point, fill, closed trade, and report metric.
 - **Fair parameter split:** `scripts/param_split.py` tests 9 `(fast, slow)` pairs on `2020-01-01`–`2023-12-31` and evaluates only the training winner (`30/100`, training Sharpe `1.75`) and the `20/50` baseline on `2024-01-01`+; on stored data, `30/100` returned `15.5%` (Sharpe `0.49`) and `20/50` returned `7.7%` (Sharpe `0.26`), both behind equal-weight buy-and-hold (`43.3%`).
 
@@ -185,5 +186,5 @@ Cash shortage: when a morning's buys cost more than the cash available after sel
 - **Survivorship bias:** only the 50 currently covered NSE companies are tested; delisted or failed companies are absent.
 - **Unofficial data & split volume:** Yahoo Finance history can contain errors; quality checks filter obvious bad rows, and `adj_close / close` scales prices without adjusting volume, so the 10% daily volume cap is approximate around splits.
 - **Idealized benchmark:** `buy_and_hold_curve` uses fractional shares and zero costs from day one, while the strategy trades whole shares, pays delivery charges, and may hold uninvested cash.
-- **Scope exclusions:** no capital-gains tax modelling, no intraday/F&O/shorting/leverage, only `sma_crossover` is implemented so far, and there is no backtesting UI page yet (CLI and HTTP API only).
+- **Scope exclusions:** no capital-gains tax modelling, no intraday/F&O/shorting/leverage, and only `sma_crossover` is implemented so far.
 - **Overfitting & non-stationarity:** testing more parameters increases the chance of a lucky training winner (`scripts/param_split.py`). A backtest measures historical rules on past prices and is not evidence of future results.
