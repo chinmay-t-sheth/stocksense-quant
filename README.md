@@ -23,6 +23,185 @@ Design and the reason for every component: [DESIGN.md](DESIGN.md).
 | Backtest | Run a moving-average crossover rule on stored daily prices, with trading costs, against equal-weight buy and hold. Recent runs are saved. Needs price history first (see [Maintenance](#maintenance)) | No |
 | Company | Figures with source and date, price chart, business description | No |
 
+## Contents
+
+- [Tech stack](#tech-stack)
+- [Architecture](#architecture)
+- [Project structure](#project-structure)
+- [How it works](#how-it-works): startup, questions, data refresh, ranking, backtest, company chart
+- [Database](#database)
+- [Run locally](#run-locally) and [with Docker Compose](#run-with-docker-compose)
+- [Settings](#settings), [Maintenance](#maintenance), [API](#api), [MCP server](#mcp-server)
+- [Tests](#tests) and [deploying](#deploying-to-hugging-face-spaces)
+
+## Tech stack
+
+| Layer | Technology | Used for |
+|---|---|---|
+| Language | Python 3.10 | Everything except the web page |
+| Web server and API | FastAPI, Uvicorn, Pydantic | Routes and input validation |
+| Streaming | sse-starlette (server-sent events) | Sending an answer to the browser as it is written |
+| Rate limiting | SlowAPI, in memory | Limits per client address |
+| Database | SQLite by default, PostgreSQL supported | All stored data |
+| Database access | SQLAlchemy, Alembic | Models and schema upgrades |
+| Language model | Groq, `openai/gpt-oss-20b` by default | Understanding a question and wording the answer |
+| Market data | yfinance (Yahoo Finance); HTTPX and Beautiful Soup (Screener.in) | Company figures and prices |
+| Calculations | pandas, NumPy | Intraday ranking |
+| Backtesting | Own engine in plain Python | Daily-bar strategy tests |
+| Background work | One worker thread inside the application | Refresh and ranking, with no separate queue service |
+| Web page | Plain HTML, CSS and JavaScript | No framework and no build step |
+| AI tool access | MCP Python SDK | Optional server for AI applications |
+| Tests and delivery | pytest, GitHub Actions, Docker | CI tests on SQLite and PostgreSQL, and builds and starts the image |
+
+## Architecture
+
+```
+Browser (frontend/)
+   │  JSON: screener, rankings, backtest, company      SSE: questions
+   ▼
+FastAPI, one process (main.py)
+   ├─ read routes ───────► store.py, rankings.py ──────┐
+   ├─ questions ─────────► chat.py                     │
+   │                         ├─ llm.py ──► Groq        │
+   │                         ├─ query.py               ├──► SQLite or PostgreSQL
+   │                         └─ verify.py              │
+   ├─ backtests ─────────► backtest_store.py           │
+   │                         └─ backtest/ engine ──────┤
+   ├─ company chart ─────► market.py ──► Yahoo Finance │
+   └─ worker thread ─────► jobs.py ────────────────────┘
+                             ├─ providers.py ──► Yahoo Finance, Screener.in
+                             └─ ranker.py ─────► Yahoo Finance (5-minute bars)
+
+manage.py      command line: same jobs, same backtests, same database
+mcp_server.py  optional process for AI applications: same database and query code
+```
+
+The main rule is that **the language model never selects or calculates a figure**. It turns a question into a structured plan, and later puts the result into words. Code does the filtering, sorting and arithmetic.
+
+## Project structure
+
+```
+├── main.py                 HTTP routes, input validation, rate limits, startup
+├── config.py               Settings from the environment and .env
+├── security.py             Admin key check and browser security headers
+├── database.py             Tables, database connection, migrations on start
+│
+├── chat.py                 One question from start to finish
+├── llm.py                  Prompts, strict schema, language model errors
+├── query.py                The query plan and its exact execution
+├── verify.py               Checks figures in the answer against the data
+├── metrics.py              Label, unit and source of every figure
+├── cache.py                In-memory cache with expiry
+│
+├── universe.py             The 50 covered companies
+├── providers.py            Yahoo Finance and Screener.in calls
+├── store.py                Reads and writes company figures
+├── stock_data_snapshot.json  Saved data shown before the first refresh
+├── market.py               Prices for the company chart
+├── ranker.py               Intraday ranking calculation (208 stocks)
+├── rankings.py             Publishes and reads ranking runs
+├── jobs.py                 Background jobs, schedule and worker thread
+│
+├── backtest/               Backtesting engine: no network or database access
+│   ├── engine.py           The daily loop
+│   ├── broker.py           Fills, slippage, volume limit, rejections
+│   ├── costs.py            NSE delivery charges
+│   ├── funding.py          Shares cash between buys when it is short
+│   ├── portfolio.py        Cash, holdings, closed trades
+│   ├── data.py             Price data that hides the future from a strategy
+│   ├── loader.py           Adjusts prices for dividends
+│   ├── quality.py          Price data checks
+│   ├── metrics.py          Results, benchmark and warnings
+│   ├── models.py           Shared data types
+│   ├── strategy.py         What every strategy must provide
+│   └── strategies/         sma_crossover (the only strategy so far)
+├── price_store.py          Stores and loads daily price history
+├── backtest_store.py       Runs, saves and lists backtests
+│
+├── frontend/               index.html, app.js, styles.css
+├── manage.py               Command-line maintenance and backtests
+├── mcp_server.py           MCP tools
+├── migrations/             Alembic schema versions
+├── scripts/                Backtest experiments and a demo
+├── tests/                  Test suite; tests/backtesting/ covers the engine
+├── new.py                  Standalone script, not used by the application
+├── Dockerfile, docker-compose.yml
+└── .github/workflows/ci.yml
+```
+
+## How it works
+
+### Startup
+
+1. Update the database schema.
+2. Load the saved snapshot for any company that has no data yet.
+3. Start the worker thread. If the scheduler is on, it checks every minute for work that is due.
+4. Serve the web page and the API. Without a Groq key only the Ask page is switched off.
+
+### Asking a question
+
+`POST /api/chat`, for example "Banks with P/E under 15":
+
+1. **Validate** the question (up to 500 characters and 6 earlier turns) and apply the rate limit.
+2. **Load** company figures and the latest ranking from the database.
+3. **Cache:** return a saved answer if the same question, earlier turns and data were seen in the last 5 minutes.
+4. **Plan:** the model fills in a strict form: type of question, companies, figures, filters and order. It can only choose from the real symbols and sectors.
+5. **Execute:** `query.py` selects, filters, sorts and formats the rows. The table is sent to the browser immediately.
+6. **Write:** the model receives only that result and describes it in a few sentences, streamed as it is written.
+7. **Check:** `verify.py` looks up the figures in the text in the data and names any that are missing. It cannot tell whether a correct figure is attached to the wrong company.
+8. **Save** a complete answer in the cache and record the outcome in `chat_log`.
+
+If writing fails, the table stays on screen. Questions the data cannot answer get a plain explanation instead of a written answer.
+
+### Refreshing company data
+
+Runs every `DATA_REFRESH_MINUTES` (60 by default):
+
+1. Fetch 50 companies from Yahoo Finance, four at a time.
+2. Read ROCE and dividend yield from Screener.in. If the page's P/E is far from Yahoo's, the standalone page is read too and the closer one is used.
+3. Save each company. If a source fails, the earlier figures stay with their own date.
+4. The job is marked failed if fewer than half the companies were updated, and is retried after 15 minutes.
+
+### Ranking stocks
+
+Runs on first start, then after 15:45 India time once a new weekday session is expected:
+
+1. Download 5-minute bars for 208 stocks (up to 59 days) and keep only finished sessions.
+2. **Movement score:** how often, and by how much, the price moved between 9:20 and 15:15.
+3. **Trend score:** how steadily the price moved during each day, using R² and Heikin-Ashi streaks.
+4. Stocks are ranked against each other and both scores are scaled from 0 to 100. The final score is half movement and half trend.
+5. Publish only if at least 80% of the stocks have usable data. Otherwise the earlier ranking stays.
+
+The ranking describes the past. It has not been backtested.
+
+### Running a backtest
+
+First, `python3 manage.py history` downloads daily prices from 2018, drops bad rows and stores the rest. Then, for each trading day, the engine:
+
+1. Fills yesterday's orders at today's open: sells first, then buys. Slippage and NSE charges are added, and an order is limited to 10% of the day's volume by default.
+2. Scales every buy down by the same share if cash is short.
+3. Values the portfolio at the close.
+4. Shows the strategy data up to today only, and collects its orders for tomorrow.
+
+The built-in strategy buys when a fast moving average crosses above a slow one and sells on the reverse. The report compares it with equal-weight buy and hold, adds warnings such as "too few trades", and is saved unless `--no-save` is used.
+
+### Opening a company page
+
+Figures come from the database. The price chart is the one page element that calls Yahoo Finance directly; results are cached for 15 minutes.
+
+## Database
+
+| Table | Contents |
+|---|---|
+| `fundamentals` | Latest figures and description, one row per company |
+| `ranking_runs`, `stock_rankings` | Each published ranking and its rows |
+| `price_bars`, `price_series` | Daily price history and its quality status |
+| `backtest_runs`, `backtest_trades` | Saved backtests and their closed trades |
+| `job_runs` | Background job history; also stops the same job running twice at once |
+| `chat_log` | Questions and outcomes, deleted after `CHAT_LOG_RETENTION_DAYS` |
+
+Alembic applies schema changes automatically on start.
+
 ## Run locally
 
 Python 3.10.
