@@ -23,8 +23,25 @@ Design and the reason for every component: [DESIGN.md](DESIGN.md).
 | Backtest | Run a moving-average crossover rule on stored daily prices, with trading costs, against equal-weight buy and hold. Recent runs are saved. Needs price history first (see [Maintenance](#maintenance)) | No |
 | Company | Figures with source and date, price chart, business description | No |
 
+## Screenshots
+
+Taken on 1 January 2027. The app also has a dark mode, which follows the device setting.
+
+**Ask:** a question in plain language, answered with its figures in a table
+
+![Ask page listing four banks with a P/E under 15, with a table of their P/E, price and market cap](docs/screenshots/ask.png)
+
+| Screener | Rankings |
+|---|---|
+| ![Screener page with 50 companies sorted by market cap](docs/screenshots/screener.png) | ![Rankings page with movement and trend scores for each stock](docs/screenshots/rankings.png) |
+
+| Company | Backtest |
+|---|---|
+| ![Company page for TCS with its price chart and figures](docs/screenshots/company.png) | ![Backtest result comparing a moving-average rule with buying and holding](docs/screenshots/backtest.png) |
+
 ## Contents
 
+- [Screenshots](#screenshots)
 - [Tech stack](#tech-stack)
 - [Architecture](#architecture)
 - [Project structure](#project-structure)
@@ -119,6 +136,7 @@ The main rule is that **the language model never selects or calculates a figure*
 ├── backtest_store.py       Runs, saves and lists backtests
 │
 ├── frontend/               index.html, app.js, styles.css
+├── docs/screenshots/       Pictures used in this README
 ├── manage.py               Command-line maintenance and backtests
 ├── mcp_server.py           MCP tools
 ├── migrations/             Alembic schema versions
