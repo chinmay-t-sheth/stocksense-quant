@@ -55,7 +55,6 @@ FastAPI (one process)
 | `backtest/` | Deterministic daily-bar backtesting engine, costs, quality checks, metrics, strategies |
 | `jobs.py`, `manage.py` | Background work, scheduling, and CLI maintenance |
 | `config.py`, `security.py`, `cache.py`, `metrics.py` | Settings, admin key and headers, cache, figure definitions |
-| `new.py` | Standalone research script; not used by the application |
 
 ## 4. A question, step by step
 

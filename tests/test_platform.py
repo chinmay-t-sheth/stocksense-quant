@@ -83,5 +83,5 @@ def test_mcp_tools_work_inside_an_event_loop(companies, capsys):
 
 def test_docker_context_excludes_secrets_and_local_state():
     patterns = (BASE_DIR / ".dockerignore").read_text().splitlines()
-    for required in (".env", ".git", "venv", ".cache", "data", "*.csv", "new.py"):
+    for required in (".env", ".git", "venv", ".cache", "data", "*.csv"):
         assert required in patterns

@@ -10,7 +10,6 @@ __pycache__
 .DS_Store
 *.pyc
 *.csv
-new.py
 data
 chroma_db
 tests

@@ -124,7 +124,6 @@ The main rule is that **the language model never selects or calculates a figure*
 ├── migrations/             Alembic schema versions
 ├── scripts/                Backtest experiments and a demo
 ├── tests/                  Test suite; tests/backtesting/ covers the engine
-├── new.py                  Standalone script, not used by the application
 ├── Dockerfile, docker-compose.yml
 └── .github/workflows/ci.yml
 ```
@@ -313,10 +312,6 @@ Tools: `list_supported_stocks`, `get_stock_info`, `screen_stocks`, `get_intraday
   "command": "/path/to/stocksense/venv/bin/python",
   "args": ["/path/to/stocksense/mcp_server.py"]}}}
 ```
-
-## Standalone script
-
-`new.py` is a separate research script that ranks stocks by average daily range, wicks and Heikin-Ashi streaks for one target date. The application does not use it, and it is left out of the Docker image.
 
 ## Tests
 
